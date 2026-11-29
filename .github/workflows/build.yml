@@ -1,0 +1,57 @@
+name: Build DroidSpaces Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libssl-dev bc flex bison libelf-dev cpio kmod gcc-aarch64-linux-gnu
+
+      - name: Apply DroidSpaces patch
+        run: |
+          git apply droidspaces_kernel.patch
+
+      - name: Configure kernel
+        run: |
+          cp droidspaces_config .config
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+
+      - name: Build kernel Image
+        run: |
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image
+
+      - name: Upload Image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-Image
+          path: arch/arm64/boot/Image
+          retention-days: 7
+
+      - name: Pack boot.img (if ramdisk provided)
+        if: hashFiles('Yboot.img-ramdisk') != ''
+        run: |
+          mkbootimg --kernel arch/arm64/boot/Image \
+            --ramdisk Yboot.img-ramdisk \
+            --header_version 3 --os_version 13.0.0 --os_patch_level 2025-06 \
+            --pagesize 4096 -o Yboot_droidspaces.img
+
+      - name: Upload boot.img artifact
+        if: hashFiles('Yboot_droidspaces.img') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-img
+          path: Yboot_droidspaces.img
+          retention-days: 7
