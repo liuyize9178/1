@@ -20,9 +20,65 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential libssl-dev bc flex bison libelf-dev cpio kmod gcc-aarch64-linux-gnu
 
-      - name: Apply DroidSpaces patch
+      - name: Apply DroidSpaces modifications
         run: |
-          git apply droidspaces_kernel.patch
+          # 1. Remove ccache from Makefile
+          sed -i 's/HOSTCC\t= ccache clang/HOSTCC\t= clang/; s/HOSTCXX\t= ccache clang++/HOSTCXX\t= clang++/; s/HOSTCC\t= ccache gcc/HOSTCC\t= gcc/; s/HOSTCXX\t= ccache g++/HOSTCXX\t= g++/' Makefile
+          sed -i 's/CC\t= ccache clang/CC\t= clang/; s/CC\t= ccache \$(CROSS_COMPILE)gcc/CC\t= $(CROSS_COMPILE)clang/' Makefile
+          
+          # 2. Add DroidSpaces configs to elish_defconfig
+          cat >> arch/arm64/configs/elish_defconfig <<'CONFIG_EOF'
+
+# DroidSpaces support (appended)
+CONFIG_SYSCTL=y
+CONFIG_SYSVIPC=y
+CONFIG_POSIX_MQUEUE=y
+CONFIG_PID_NS=y
+CONFIG_UTS_NS=y
+CONFIG_IPC_NS=y
+CONFIG_SECCOMP_FILTER=y
+CONFIG_CGROUPS=y
+CONFIG_CGROUP_DEVICE=y
+CONFIG_CGROUP_SCHED=y
+CONFIG_FAIR_GROUP_SCHED=y
+CONFIG_CGROUP_NET_PRIO=y
+CONFIG_CGROUP_PIDS=y
+CONFIG_DEVTMPFS=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_FW_LOADER=y
+CONFIG_FW_LOADER_COMPRESS=y
+CONFIG_NET_NS=y
+CONFIG_BRIDGE_NETFILTER=y
+CONFIG_NETFILTER_ADVANCED=y
+CONFIG_NF_NAT=y
+CONFIG_NF_TABLES=y
+CONFIG_NETFILTER_XT_TARGET_MASQUERADE=y
+CONFIG_NETFILTER_XT_MATCH_ADDRTYPE=y
+CONFIG_NF_CONNTRACK_NETLINK=y
+CONFIG_NF_NAT_REDIRECT=y
+CONFIG_NF_CONNTRACK_IPV4=y
+CONFIG_NF_NAT_IPV4=y
+CONFIG_IPV6=y
+CONFIG_IP6_NF_NAT=y
+CONFIG_IP6_NF_TARGET_MASQUERADE=y
+CONFIG_NF_CONNTRACK_IPV6=y
+CONFIG_NF_NAT_IPV6=y
+CONFIG_MACVLAN=y
+CONFIG_ANDROID_PARANOID_NETWORK=n
+CONFIG_USER_NS=y
+CONFIG_EOF
+
+          # 3. Apply cgroup file prefix patch to kernel/cgroup/cgroup.c
+          # Find the cgroup_add_file function and add the prefix handling after file_offset block
+          sed -i '/if (cft->file_offset) {/,/spin_unlock_irq(&cgroup_file_kn_lock);/{
+            /spin_unlock_irq(&cgroup_file_kn_lock);/a\
+\
+	if (cft->ss && (cgrp->root->flags & CGRP_ROOT_NOPREFIX) && !(cft->flags & CFTYPE_NO_PREFIX)) {\
+		char name[CGROUP_FILE_NAME_MAX];\
+		snprintf(name, CGROUP_FILE_NAME_MAX, "%s.%s", cft->ss->name, cft->name);\
+		kernfs_create_link(cgrp->kn, name, kn);\
+	}
+          }' kernel/cgroup/cgroup.c
 
       - name: Configure kernel
         run: |
